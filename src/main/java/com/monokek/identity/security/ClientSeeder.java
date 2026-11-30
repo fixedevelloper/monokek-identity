@@ -67,9 +67,36 @@ public class ClientSeeder implements ApplicationRunner {
     @Override
     public void run(ApplicationArguments args) {
         seedIfMissing(posClientId, this::posClient);
-        syncPosTokenSettings();
         seedIfMissing(springServiceClientId, () -> serviceClient(springServiceClientId, springServiceClientSecret, "internal.users.read"));
         seedIfMissing(internalClientId, () -> serviceClient(internalClientId, internalClientSecret, "internal.activity-log.write"));
+        syncSecret(posClientId, posClientSecret);
+        syncSecret(springServiceClientId, springServiceClientSecret);
+        syncSecret(internalClientId, internalClientSecret);
+        syncPosTokenSettings();
+    }
+
+    /**
+     * The same blind spot as the token lifetimes, but worse: a client seeded while the secret was still the
+     * placeholder keeps that hash forever, so the secret later configured in .env (and baked into the apps)
+     * is refused with {@code invalid_client} on every refresh_token grant — login keeps working (it does not
+     * use the secret), the session then dies at the first access-token expiry. Re-hash when the configured
+     * secret no longer matches the stored one; nothing else on the client changes.
+     */
+    private void syncSecret(String clientId, String secret) {
+        RegisteredClient existing = registeredClientRepository.findByClientId(clientId);
+        if (existing == null || secret == null || secret.isBlank()) {
+            return;
+        }
+        if (secret.startsWith("change-me")) {
+            log.warn("Client OAuth2 '{}': le secret configure est encore la valeur par defaut, a remplacer en production.", clientId);
+        }
+        if (existing.getClientSecret() != null && passwordEncoder.matches(secret, existing.getClientSecret())) {
+            return;
+        }
+        registeredClientRepository.save(RegisteredClient.from(existing)
+                .clientSecret(passwordEncoder.encode(secret))
+                .build());
+        log.warn("Client OAuth2 '{}': le secret en base ne correspondait pas a la configuration, il a ete mis a jour.", clientId);
     }
 
     /**

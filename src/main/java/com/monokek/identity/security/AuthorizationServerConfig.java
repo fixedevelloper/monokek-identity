@@ -109,7 +109,8 @@ public class AuthorizationServerConfig {
         // response lost on the way (Wi-Fi drop, wake-up) does not turn into invalid_grant => logout.
         return new GraceRefreshAuthorizationService(
                 new JdbcOAuth2AuthorizationService(jdbcTemplate, registeredClientRepository),
-                java.time.Duration.ofSeconds(refreshGraceSeconds));
+                java.time.Duration.ofSeconds(refreshGraceSeconds),
+                new JdbcRotatedTokenStore(jdbcTemplate));
     }
 
     @Bean

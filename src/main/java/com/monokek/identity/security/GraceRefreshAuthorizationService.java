@@ -9,8 +9,6 @@ import org.springframework.security.oauth2.server.authorization.OAuth2TokenType;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Wraps the real {@link OAuth2AuthorizationService} to tolerate a LOST refresh response.
@@ -25,28 +23,35 @@ import java.util.concurrent.ConcurrentHashMap;
  * rotated) authorization, so the client simply receives another fresh pair. Outside the window the old
  * token is dead as before, which keeps rotation meaningful.
  *
- * <p>The memory is per instance and not persisted: after a restart the grace window is simply lost
- * (worst case = previous behaviour).
+ * <p>Where the old values are remembered is a {@link RotatedTokenStore}: the database in production
+ * ({@link JdbcRotatedTokenStore}), so the window survives a restart or redeploy of this service.
  */
 public class GraceRefreshAuthorizationService implements OAuth2AuthorizationService {
 
     private static final Logger log = LoggerFactory.getLogger(GraceRefreshAuthorizationService.class);
 
-    private record Rotated(String authorizationId, Instant until) {}
-
     private final OAuth2AuthorizationService delegate;
     private final Duration grace;
     private final Clock clock;
-    private final Map<String, Rotated> rotated = new ConcurrentHashMap<>();
+    private final RotatedTokenStore rotated;
 
     public GraceRefreshAuthorizationService(OAuth2AuthorizationService delegate, Duration grace) {
-        this(delegate, grace, Clock.systemUTC());
+        this(delegate, grace, Clock.systemUTC(), new InMemoryRotatedTokenStore());
+    }
+
+    public GraceRefreshAuthorizationService(OAuth2AuthorizationService delegate, Duration grace, RotatedTokenStore store) {
+        this(delegate, grace, Clock.systemUTC(), store);
     }
 
     GraceRefreshAuthorizationService(OAuth2AuthorizationService delegate, Duration grace, Clock clock) {
+        this(delegate, grace, clock, new InMemoryRotatedTokenStore());
+    }
+
+    GraceRefreshAuthorizationService(OAuth2AuthorizationService delegate, Duration grace, Clock clock, RotatedTokenStore store) {
         this.delegate = delegate;
         this.grace = grace;
         this.clock = clock;
+        this.rotated = store;
     }
 
     @Override
@@ -56,8 +61,7 @@ public class GraceRefreshAuthorizationService implements OAuth2AuthorizationServ
             String newValue = refreshValue(authorization);
             if (oldValue != null && newValue != null && !oldValue.equals(newValue)) {
                 Instant now = clock.instant();
-                rotated.values().removeIf(r -> r.until().isBefore(now));
-                rotated.put(oldValue, new Rotated(authorization.getId(), now.plus(grace)));
+                rotated.remember(oldValue, authorization.getId(), now.plus(grace), now);
             }
         }
         delegate.save(authorization);
@@ -65,7 +69,7 @@ public class GraceRefreshAuthorizationService implements OAuth2AuthorizationServ
 
     @Override
     public void remove(OAuth2Authorization authorization) {
-        rotated.values().removeIf(r -> r.authorizationId().equals(authorization.getId()));
+        rotated.forgetAuthorization(authorization.getId());
         delegate.remove(authorization);
     }
 
@@ -80,12 +84,12 @@ public class GraceRefreshAuthorizationService implements OAuth2AuthorizationServ
         if (found != null || tokenType == null || !OAuth2TokenType.REFRESH_TOKEN.equals(tokenType)) {
             return found;
         }
-        Rotated r = rotated.get(token);
+        RotatedTokenStore.Rotated r = rotated.find(token).orElse(null);
         if (r == null) {
             return null;
         }
         if (r.until().isBefore(clock.instant())) {
-            rotated.remove(token);
+            rotated.forget(token);
             return null;
         }
         OAuth2Authorization current = readable(r.authorizationId());

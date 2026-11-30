@@ -50,7 +50,7 @@ public class ClientSeeder implements ApplicationRunner {
             @Value("${app.identity.clients.monokek-spring.client-secret}") String springServiceClientSecret,
             @Value("${app.identity.clients.internal.client-id}") String internalClientId,
             @Value("${app.identity.clients.internal.client-secret}") String internalClientSecret,
-            @Value("${app.identity.clients.pos.access-token-minutes:60}") long posAccessTokenMinutes,
+            @Value("${app.identity.clients.pos.access-token-minutes:1440}") long posAccessTokenMinutes,
             @Value("${app.identity.clients.pos.refresh-token-days:90}") long posRefreshTokenDays) {
         this.posAccessTokenTtl = Duration.ofMinutes(posAccessTokenMinutes);
         this.posRefreshTokenTtl = Duration.ofDays(posRefreshTokenDays);

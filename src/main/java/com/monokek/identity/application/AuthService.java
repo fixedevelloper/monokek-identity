@@ -42,6 +42,9 @@ public class AuthService {
     @Transactional
     public void updatePin(User user, String pin) {
         ensurePinIsUniqueInBranch(user.getBranchId(), pin, user.getId());
+        if (isApprover(user)) {
+            ensurePinIsUniqueAmongApprovers(pin, user.getId());
+        }
         user.setPinCode(passwordEncoder.encode(pin));
         userRepository.save(user);
     }
@@ -58,14 +61,30 @@ public class AuthService {
      */
     @Transactional(readOnly = true)
     public User lookupByPin(Long branchId, String pin) {
+        return lookupByPin(branchId, pin, false);
+    }
+
+    /**
+     * Same lookup, but with {@code approval} the PIN of a manager or admin is accepted whatever their branch: they may authorise a
+     * cancellation anywhere. A colleague of the branch who is not an approver is still returned when no approver owns the PIN, so
+     * the caller can answer "not a manager" rather than "wrong PIN".
+     */
+    @Transactional(readOnly = true)
+    public User lookupByPin(Long branchId, String pin, boolean approval) {
         // Counted per branch, not per caller: the lookup tests a PIN against every colleague of the
         // branch, so what an attacker brute-forces is the branch's whole PIN space.
         String key = AttemptLimiter.branchPinKey(branchId);
         attemptLimiter.check(key, AttemptLimiter.PIN_MAX_FAILURES, AttemptLimiter.PIN_WINDOW);
         User found = userRepository.findByBranchIdAndActiveTrue(branchId).stream()
-                .filter(candidate -> candidate.getPinCode() != null && passwordEncoder.matches(pin, candidate.getPinCode()))
+                .filter(candidate -> ownsPin(candidate, pin))
                 .findFirst()
                 .orElse(null);
+        if (approval && (found == null || !isApprover(found))) {
+            found = userRepository.findAll().stream()
+                    .filter(candidate -> candidate.isActive() && isApprover(candidate) && ownsPin(candidate, pin))
+                    .findFirst()
+                    .orElse(found);
+        }
         if (found == null) {
             attemptLimiter.recordFailure(key, AttemptLimiter.PIN_WINDOW);
             throw ApiException.badRequest("Code PIN invalide");
@@ -78,10 +97,29 @@ public class AuthService {
         if (branchId == null) return;
         boolean collision = userRepository.findByBranchIdAndActiveTrue(branchId).stream()
                 .filter(candidate -> !candidate.getId().equals(excludingUserId))
-                .anyMatch(candidate -> candidate.getPinCode() != null && passwordEncoder.matches(pin, candidate.getPinCode()));
+                .anyMatch(candidate -> ownsPin(candidate, pin));
         if (collision) {
             throw ApiException.conflict("Ce code PIN est déjà utilisé par un autre membre de l'équipe.");
         }
+    }
+
+    /** Approver PINs work in every branch, so two approvers must never share one: the audit trail names whoever typed it. */
+    private void ensurePinIsUniqueAmongApprovers(String pin, Long excludingUserId) {
+        boolean collision = userRepository.findAll().stream()
+                .filter(candidate -> !candidate.getId().equals(excludingUserId))
+                .anyMatch(candidate -> candidate.isActive() && isApprover(candidate) && ownsPin(candidate, pin));
+        if (collision) {
+            throw ApiException.conflict("Ce code PIN est déjà utilisé par un autre manager.");
+        }
+    }
+
+    private boolean ownsPin(User candidate, String pin) {
+        return candidate.getPinCode() != null && passwordEncoder.matches(pin, candidate.getPinCode());
+    }
+
+    private static boolean isApprover(User user) {
+        return user.getRoles().stream()
+                .anyMatch(r -> "admin".equalsIgnoreCase(r.getName()) || "manager".equalsIgnoreCase(r.getName()));
     }
 
     @Transactional

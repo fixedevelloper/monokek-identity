@@ -58,7 +58,8 @@ public class AuthController {
      */
     @PostMapping("/auth/lookup-pin")
     public ApiResponse<UserSummary> lookupPin(@Valid @RequestBody PinLookupRequest request) {
-        var user = authService.lookupByPin(request.branchId(), request.pin());
+        var user = authService.lookupByPin(
+                request.branchId(), request.pin(), Boolean.TRUE.equals(request.approval()));
         String role = user.getRoles().stream().findFirst().map(r -> r.getName()).orElse(null);
         return ApiResponse.success(new UserSummary(user.getId(), user.getName(), role), "Utilisateur identifié");
     }

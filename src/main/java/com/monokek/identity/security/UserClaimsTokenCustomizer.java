@@ -1,5 +1,6 @@
 package com.monokek.identity.security;
 
+import com.monokek.identity.application.DutyBranchResolver;
 import com.monokek.identity.domain.User;
 import com.monokek.identity.domain.UserRepository;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
@@ -9,6 +10,8 @@ import org.springframework.security.oauth2.server.authorization.OAuth2TokenType;
 import org.springframework.security.oauth2.server.authorization.token.JwtEncodingContext;
 import org.springframework.security.oauth2.server.authorization.token.OAuth2TokenCustomizer;
 import org.springframework.stereotype.Component;
+
+import java.time.Instant;
 
 /**
  * Embeds the same claims the old {@code JwtService.generateToken(...)} did, so
@@ -28,8 +31,11 @@ public class UserClaimsTokenCustomizer implements OAuth2TokenCustomizer<JwtEncod
 
     private final UserRepository userRepository;
 
-    public UserClaimsTokenCustomizer(UserRepository userRepository) {
+    private final DutyBranchResolver dutyBranch;
+
+    public UserClaimsTokenCustomizer(UserRepository userRepository, DutyBranchResolver dutyBranch) {
         this.userRepository = userRepository;
+        this.dutyBranch = dutyBranch;
     }
 
     @Override
@@ -70,13 +76,19 @@ public class UserClaimsTokenCustomizer implements OAuth2TokenCustomizer<JwtEncod
      * itself these are the same JSON values as before.
      */
     private void applyClaims(JwtEncodingContext context, User user) {
+        DutyBranchResolver.Duty duty = dutyBranch.resolve(user);
         context.getClaims().claims(claims -> {
+            // a token must not outlive the branch it names: the terminal refreshes and moves on by itself
+            if (duty.validUntil() != null && claims.get("exp") instanceof Instant expiresAt && duty.validUntil().isBefore(expiresAt)) {
+                Instant floor = Instant.now().plusSeconds(60);
+                claims.put("exp", duty.validUntil().isAfter(floor) ? duty.validUntil() : floor);
+            }
             claims.put("uuid", user.getUuid().toString());
             claims.put("name", user.getName());
             claims.put("roles", new java.util.ArrayList<>(user.getRoles().stream().map(role -> role.getName()).toList()));
             claims.put("permissions", new java.util.ArrayList<>(user.getAllPermissionNames()));
-            if (user.getBranchId() != null) {
-                claims.put("branch_id", Math.toIntExact(user.getBranchId()));
+            if (duty.branchId() != null) {
+                claims.put("branch_id", Math.toIntExact(duty.branchId()));
             }
         });
     }

@@ -76,12 +76,16 @@ class AuthorizationClaimsRoundTripTest {
         UserRepository repo = mock(UserRepository.class);
         when(repo.findById(9L)).thenReturn(Optional.of(user));
         when(user.isActive()).thenReturn(true);
-        JwtEncodingContext context = JwtEncodingContext.with(JwsHeader.with(SignatureAlgorithm.RS256), JwtClaimsSet.builder().subject("9"))
+        JwtEncodingContext context = JwtEncodingContext.with(JwsHeader.with(SignatureAlgorithm.RS256), JwtClaimsSet.builder().subject("9").expiresAt(Instant.now().plusSeconds(86_400)))
                 .registeredClient(CLIENT)
                 .principal(new UsernamePasswordAuthenticationToken("9", null))
                 .tokenType(OAuth2TokenType.ACCESS_TOKEN)
                 .build();
-        new UserClaimsTokenCustomizer(repo).customize(context);
+        com.monokek.identity.application.DutyBranchResolver duty = org.mockito.Mockito.mock(com.monokek.identity.application.DutyBranchResolver.class);
+        Long branch = user.getBranchId();
+        org.mockito.Mockito.when(duty.resolve(org.mockito.ArgumentMatchers.any()))
+                .thenReturn(new com.monokek.identity.application.DutyBranchResolver.Duty(branch, Instant.now().plusSeconds(600)));
+        new UserClaimsTokenCustomizer(repo, duty).customize(context);
         return context.getClaims().build().getClaims();
     }
 
@@ -107,6 +111,8 @@ class AuthorizationClaimsRoundTripTest {
         Map<String, Object> claims = back.getAccessToken().getClaims();
         assertThat(((Number) claims.get("branch_id")).longValue()).isEqualTo(7L);
         assertThat(claims.get("roles")).isEqualTo(java.util.List.of("waiter"));
+        // the token ends when the branch may change, not a day later
+        assertThat((Instant) claims.get("exp")).isBefore(Instant.now().plusSeconds(700));
     }
 
     @Test

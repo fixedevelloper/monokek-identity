@@ -39,6 +39,8 @@ spring:
 
 app:
   identity:
+    # Restaurant time, used to read the planning (shifts are typed in local time; containers run in UTC).
+    business-time-zone: ${BUSINESS_TIME_ZONE:Africa/Douala}
     # Public base URL clients see — must exactly match what's configured in
     # monokek-deploy's Caddyfile for the /oauth2/**, /.well-known/** routes.
     issuer: ${IDENTITY_ISSUER:http://localhost:8082}

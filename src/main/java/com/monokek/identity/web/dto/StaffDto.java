@@ -42,6 +42,10 @@ public record StaffDto(
         );
     }
 
+    public StaffDto inBranch(Long branch) {
+        return new StaffDto(id, uuid, name, email, phone, isActive, role, roles, permissions, createdAt, updatedAt, branch);
+    }
+
     public record RoleOption(Long id, String name, List<String> permissions) {
         public static RoleOption from(Role role) {
             return new RoleOption(

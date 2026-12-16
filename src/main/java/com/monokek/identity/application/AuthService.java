@@ -9,6 +9,11 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
 /**
  * Credential verification/management: PIN and password. Login itself (issuing a
  * token) is handled by the custom OAuth2 password grant in the security package,
@@ -22,7 +27,11 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final AttemptLimiter attemptLimiter;
 
-    public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder, AttemptLimiter attemptLimiter) {
+    private final DutyBranchResolver dutyBranch;
+
+    public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder, AttemptLimiter attemptLimiter,
+                       DutyBranchResolver dutyBranch) {
+        this.dutyBranch = dutyBranch;
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.attemptLimiter = attemptLimiter;
@@ -41,7 +50,7 @@ public class AuthService {
 
     @Transactional
     public void updatePin(User user, String pin) {
-        ensurePinIsUniqueInBranch(user.getBranchId(), pin, user.getId());
+        ensurePinIsUnique(pin, user.getId());
         if (isApprover(user)) {
             ensurePinIsUniqueAmongApprovers(pin, user.getId());
         }
@@ -50,14 +59,9 @@ public class AuthService {
     }
 
     /**
-     * Resolves which active user in {@code branchId} owns {@code pin} — the
-     * lookup a shared POS terminal needs for self-service clock-in/out
-     * (staffing.TimeClockController), where the person punching in isn't the
-     * terminal's own logged-in session. Bcrypt hashes are one-way, so this
-     * has to brute-force every active candidate in the branch — same
-     * approach as {@link #ensurePinIsUniqueInBranch}, which is exactly what
-     * keeps this lookup unambiguous (two colleagues in the same branch can
-     * never end up sharing a PIN).
+     * Resolves which active user of {@code branchId} owns {@code pin} — the lookup a shared POS terminal needs for
+     * self-service clock-in/out. The people of a branch are those based there plus those the planning sends there
+     * today. Bcrypt hashes are one-way, so every candidate is tried.
      */
     @Transactional(readOnly = true)
     public User lookupByPin(Long branchId, String pin) {
@@ -75,15 +79,23 @@ public class AuthService {
         // branch, so what an attacker brute-forces is the branch's whole PIN space.
         String key = AttemptLimiter.branchPinKey(branchId);
         attemptLimiter.check(key, AttemptLimiter.PIN_MAX_FAILURES, AttemptLimiter.PIN_WINDOW);
-        User found = userRepository.findByBranchIdAndActiveTrue(branchId).stream()
-                .filter(candidate -> ownsPin(candidate, pin))
-                .findFirst()
-                .orElse(null);
-        if (approval && (found == null || !isApprover(found))) {
-            found = userRepository.findAll().stream()
-                    .filter(candidate -> candidate.isActive() && isApprover(candidate) && ownsPin(candidate, pin))
-                    .findFirst()
-                    .orElse(found);
+        Map<Long, User> candidates = new LinkedHashMap<>();
+        userRepository.findByBranchIdAndActiveTrue(branchId).forEach(u -> candidates.put(u.getId(), u));
+        Set<Long> visitors = dutyBranch.visitorsOf(branchId);
+        if (!visitors.isEmpty()) {
+            userRepository.findByIdIn(visitors).stream().filter(User::isActive).forEach(u -> candidates.put(u.getId(), u));
+        }
+        List<User> matches = candidates.values().stream().filter(candidate -> ownsPin(candidate, pin)).toList();
+        User found = matches.isEmpty() ? null : matches.get(0);
+        if (approval) {
+            found = matches.stream().filter(AuthService::isApprover).findFirst()
+                    .orElseGet(() -> userRepository.findAll().stream()
+                            .filter(candidate -> candidate.isActive() && isApprover(candidate) && ownsPin(candidate, pin))
+                            .findFirst()
+                            .orElse(matches.isEmpty() ? null : matches.get(0)));
+        } else if (matches.size() > 1) {
+            // two PINs chosen before rotations existed now meet in one branch: naming the wrong person is worse than refusing
+            throw ApiException.conflict("Ce code PIN est partagé par deux personnes : l'une d'elles doit en changer.");
         }
         if (found == null) {
             attemptLimiter.recordFailure(key, AttemptLimiter.PIN_WINDOW);
@@ -92,12 +104,11 @@ public class AuthService {
         return found;
     }
 
-    /** No-op when {@code branchId} is null — collisions only matter within the pool a branch-scoped lookup actually searches. */
-    private void ensurePinIsUniqueInBranch(Long branchId, String pin, Long excludingUserId) {
-        if (branchId == null) return;
-        boolean collision = userRepository.findByBranchIdAndActiveTrue(branchId).stream()
+    /** Anyone can be planned in any branch, so a PIN names one person across the whole company. */
+    private void ensurePinIsUnique(String pin, Long excludingUserId) {
+        boolean collision = userRepository.findAll().stream()
                 .filter(candidate -> !candidate.getId().equals(excludingUserId))
-                .anyMatch(candidate -> ownsPin(candidate, pin));
+                .anyMatch(candidate -> candidate.isActive() && ownsPin(candidate, pin));
         if (collision) {
             throw ApiException.conflict("Ce code PIN est déjà utilisé par un autre membre de l'équipe.");
         }

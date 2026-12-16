@@ -24,7 +24,7 @@ class AuthServiceApproverPinTest {
 
     private final UserRepository users = mock(UserRepository.class);
     private final PasswordEncoder encoder = mock(PasswordEncoder.class);
-    private final AuthService service = new AuthService(users, encoder, new AttemptLimiter());
+    private final AuthService service = new AuthService(users, encoder, new AttemptLimiter(), org.mockito.Mockito.mock(DutyBranchResolver.class));
 
     private final User manager = user(1L, "manager", 1L, "1111");
     private final User admin = user(2L, "admin", null, "2222");

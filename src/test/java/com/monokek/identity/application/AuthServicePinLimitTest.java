@@ -20,7 +20,7 @@ class AuthServicePinLimitTest {
     void branchPinLookupIsLockedAfterTenWrongGuesses() {
         UserRepository users = mock(UserRepository.class);
         when(users.findByBranchIdAndActiveTrue(1L)).thenReturn(List.of());
-        AuthService service = new AuthService(users, mock(PasswordEncoder.class), new AttemptLimiter());
+        AuthService service = new AuthService(users, mock(PasswordEncoder.class), new AttemptLimiter(), mock(DutyBranchResolver.class));
 
         for (int i = 0; i < AttemptLimiter.PIN_MAX_FAILURES; i++) {
             ApiException wrong = assertThrows(ApiException.class, () -> service.lookupByPin(1L, "0000"));

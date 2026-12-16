@@ -1,6 +1,7 @@
 package com.monokek.identity.web;
 
 import com.monokek.identity.application.AuthService;
+import com.monokek.identity.application.DutyBranchResolver;
 import com.monokek.identity.application.LoginService;
 import com.monokek.identity.common.ApiResponse;
 import com.monokek.identity.security.AuthenticatedUser;
@@ -16,7 +17,10 @@ public class AuthController {
     private final LoginService loginService;
     private final AuthService authService;
 
-    public AuthController(LoginService loginService, AuthService authService) {
+    private final DutyBranchResolver dutyBranch;
+
+    public AuthController(LoginService loginService, AuthService authService, DutyBranchResolver dutyBranch) {
+        this.dutyBranch = dutyBranch;
         this.loginService = loginService;
         this.authService = authService;
     }
@@ -28,7 +32,8 @@ public class AuthController {
 
     @GetMapping("/me")
     public StaffDto me(@AuthenticationPrincipal AuthenticatedUser principal) {
-        return StaffDto.from(principal.getUser());
+        // branchId = where they work today (planning), not the home branch of their record
+        return StaffDto.from(principal.getUser()).inBranch(dutyBranch.resolve(principal.getUser()).branchId());
     }
 
     @PostMapping("/auth/verify-pin")

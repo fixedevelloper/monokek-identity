@@ -23,7 +23,7 @@ class StaffServiceWarehouseTest {
     @BeforeEach
     void setUp() {
         policy = mock(StaffAccessPolicy.class);
-        service = new StaffService(null, null, null, null, null, null, policy);
+        service = new StaffService(null, null, null, null, null, null, policy, null);
         admin = mock(User.class);
         Role role = mock(Role.class);
         when(role.getName()).thenReturn("admin");

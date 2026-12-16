@@ -55,6 +55,13 @@ public class HttpActivityNotifier implements ActivityNotifier {
 
     @Override
     @Async
+    public void accessRestored(Long userId, UUID uuid, Long restoredByUserId) {
+        post("/internal/activity-log/staff-access-restored",
+                new StaffAccessRestoredBody(userId, uuid, restoredByUserId, Instant.now()));
+    }
+
+    @Override
+    @Async
     public void userLoggedIn(Long userId, UUID uuid, String deviceName) {
         post("/internal/activity-log/user-logged-in", new UserLoggedInBody(userId, uuid, deviceName, Instant.now()));
     }
@@ -74,6 +81,9 @@ public class HttpActivityNotifier implements ActivityNotifier {
         } catch (Exception e) {
             log.warn("Échec de l'appel du webhook d'audit monokek-spring {}: {}", path, e.getMessage());
         }
+    }
+
+    private record StaffAccessRestoredBody(Long userId, UUID userUuid, Long restoredByUserId, Instant occurredAt) {
     }
 
     private record UserLoggedInBody(Long userId, UUID userUuid, String deviceName, Instant occurredAt) {

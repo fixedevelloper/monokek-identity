@@ -29,6 +29,7 @@ public class StaffService {
     private final ActivityNotifier activityNotifier;
     private final AuthService authService;
     private final StaffAccessPolicy policy;
+    private final SessionRevoker sessionRevoker;
 
     public StaffService(
             UserRepository userRepository,
@@ -37,7 +38,8 @@ public class StaffService {
             PasswordEncoder passwordEncoder,
             ActivityNotifier activityNotifier,
             AuthService authService,
-            StaffAccessPolicy policy) {
+            StaffAccessPolicy policy,
+            SessionRevoker sessionRevoker) {
         this.userRepository = userRepository;
         this.roleRepository = roleRepository;
         this.permissionRepository = permissionRepository;
@@ -45,6 +47,7 @@ public class StaffService {
         this.activityNotifier = activityNotifier;
         this.authService = authService;
         this.policy = policy;
+        this.sessionRevoker = sessionRevoker;
     }
 
     @Transactional(readOnly = true)
@@ -62,6 +65,7 @@ public class StaffService {
         if (userRepository.existsByEmail(request.email())) {
             throw ApiException.conflict("Cet email est déjà utilisé.");
         }
+        requireEmailNotRevoked(request.email());
         Role role = roleRepository.findByName(request.role())
                 .orElseThrow(() -> ApiException.badRequest("Rôle inconnu: " + request.role()));
 
@@ -113,12 +117,19 @@ public class StaffService {
             if (userRepository.existsByEmail(request.email())) {
                 throw ApiException.conflict("Cet email est déjà utilisé.");
             }
+            requireEmailNotRevoked(request.email());
             staff.setEmail(request.email());
         }
         if (request.phone() != null) {
             staff.setPhone(request.phone());
         }
         if (request.isActive() != null) {
+            if (!request.isActive()) {
+                if (staff.getId().equals(requester.getId())) {
+                    throw ApiException.badRequest("Vous ne pouvez pas désactiver votre propre compte.");
+                }
+                sessionRevoker.revokeAll(staff.getId());
+            }
             staff.setActive(request.isActive());
         }
         if (request.role() != null) {
@@ -146,7 +157,36 @@ public class StaffService {
         }
         staff.revokeAccess();
         userRepository.save(staff);
+        sessionRevoker.revokeAll(staff.getId());
         activityNotifier.accessRevoked(staff.getId(), staff.getUuid(), requesterId);
+    }
+
+    /** Accounts whose access was revoked, latest first, within what the requester may manage. */
+    @Transactional(readOnly = true)
+    public List<StaffDto> listRevoked(User requester) {
+        Long branch = policy.confinedBranch(requester);
+        return userRepository.findRevoked().stream()
+                .filter(u -> branch == null || branch.equals(u.getBranchId()))
+                .map(StaffDto::from).toList();
+    }
+
+    @Transactional
+    public StaffDto restore(UUID uuid, User requester) {
+        User staff = userRepository.findRevokedByUuid(uuid.toString())
+                .orElseThrow(() -> ApiException.notFound("Aucun accès révoqué pour ce membre."));
+        policy.checkManage(requester, staff);
+        // tokens left over from before revocation must not come back to life (accounts revoked before this existed)
+        sessionRevoker.revokeAll(staff.getId());
+        staff.restoreAccess();
+        User saved = userRepository.save(staff);
+        activityNotifier.accessRestored(saved.getId(), saved.getUuid(), requester.getId());
+        return StaffDto.from(saved);
+    }
+
+    private void requireEmailNotRevoked(String email) {
+        if (userRepository.countRevokedByEmail(email) > 0) {
+            throw ApiException.conflict("Cet email appartient à un accès révoqué : réactivez ce compte.");
+        }
     }
 
     @Transactional(readOnly = true)

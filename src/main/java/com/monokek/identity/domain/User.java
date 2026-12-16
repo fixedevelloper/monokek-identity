@@ -129,9 +129,19 @@ public class User extends Timestamps {
         this.directPermissions = new LinkedHashSet<>(permissions);
     }
 
-    /** Soft-deletes the user. Also revokes any outstanding OAuth2 authorizations — see AuthorizationRevocationService. */
+    /** Soft-deletes the user. Their tokens are dropped separately — see application.SessionRevoker. */
     public void revokeAccess() {
         this.deletedAt = LocalDateTime.now();
+    }
+
+    /**
+     * Gives a revoked account its access back. The quick-unlock PIN is dropped: a colleague may have taken the same one
+     * meanwhile (only hashes are stored, so it cannot be checked), and a PIN identifies who is acting on a shared till.
+     */
+    public void restoreAccess() {
+        this.deletedAt = null;
+        this.active = true;
+        this.pinCode = null;
     }
 
     public Set<String> getAllPermissionNames() {

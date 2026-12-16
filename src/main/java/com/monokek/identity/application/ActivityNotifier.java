@@ -18,5 +18,7 @@ public interface ActivityNotifier {
 
     void accessRevoked(Long userId, UUID uuid, Long revokedByUserId);
 
+    void accessRestored(Long userId, UUID uuid, Long restoredByUserId);
+
     void userLoggedIn(Long userId, UUID uuid, String deviceName);
 }

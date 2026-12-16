@@ -57,6 +57,18 @@ public class StaffController {
         return ApiResponse.message("Accès révoqué avec succès");
     }
 
+    @GetMapping("/revoked")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER') and (hasRole('ADMIN') or hasAuthority('manage_users'))")
+    public ApiResponse<List<StaffDto>> revoked(@AuthenticationPrincipal AuthenticatedUser principal) {
+        return ApiResponse.success(staffService.listRevoked(principal.getUser()));
+    }
+
+    @PostMapping("/{uuid}/restore")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER') and (hasRole('ADMIN') or hasAuthority('manage_users'))")
+    public ApiResponse<StaffDto> restore(@PathVariable UUID uuid, @AuthenticationPrincipal AuthenticatedUser principal) {
+        return ApiResponse.success(staffService.restore(uuid, principal.getUser()), "Accès réactivé");
+    }
+
     @GetMapping("/roles")
     public ApiResponse<List<StaffDto.RoleOption>> roles() {
         return ApiResponse.success(staffService.listRoles());
